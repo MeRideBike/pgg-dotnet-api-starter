@@ -1,0 +1,48 @@
+using System.Net;
+using Microsoft.AspNetCore.HttpOverrides;
+
+namespace PGG.ApiStarter.Api.Hosting;
+
+public static partial class Bootstrap
+{
+    public static void ConfigureForwardedHeaders(this WebApplicationBuilder builder)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+
+        builder.Services.AddOptions<ForwardedHeadersOptions>()
+            .Configure<IConfiguration>(static (options, config) =>
+            {
+                string[] proxies = config.GetSection("ForwardedHeaders:KnownProxies").Get<string[]>() ?? [];
+                string[] networks = config.GetSection("ForwardedHeaders:KnownNetworks").Get<string[]>() ?? [];
+                int forwardLimit = Math.Clamp(config.GetValue("ForwardedHeaders:ForwardLimit", 1), 1, 16);
+
+                options.KnownProxies.Clear();
+                options.KnownIPNetworks.Clear();
+                options.ForwardLimit = forwardLimit;
+
+                foreach (string rawProxy in proxies)
+                {
+                    if (string.IsNullOrWhiteSpace(rawProxy))
+                        continue;
+                    if (!IPAddress.TryParse(rawProxy.Trim(), out IPAddress? ip))
+                        throw new FormatException($"Invalid ForwardedHeaders:KnownProxies entry '{rawProxy}'.");
+                    options.KnownProxies.Add(ip);
+                }
+
+                foreach (string rawNetwork in networks)
+                {
+                    if (string.IsNullOrWhiteSpace(rawNetwork))
+                        continue;
+                    if (!System.Net.IPNetwork.TryParse(rawNetwork.Trim(), out System.Net.IPNetwork ipNetwork))
+                        throw new FormatException($"Invalid ForwardedHeaders:KnownNetworks entry '{rawNetwork}'.");
+                    options.KnownIPNetworks.Add(ipNetwork);
+                }
+
+                // Fail-closed: trust forwarded headers only when explicit proxies or CIDRs are configured.
+                options.ForwardedHeaders =
+                    options.KnownProxies.Count > 0 || options.KnownIPNetworks.Count > 0
+                        ? ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedHost
+                        : ForwardedHeaders.None;
+            });
+    }
+}

@@ -1,0 +1,70 @@
+name: Bug Report
+description: Report a defect, regression, or unexpected behavior in pgg-dotnet-api-starter.
+title: "bug: "
+labels: [ "bug", "triage" ]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting a bug!
+        **Security notice:** Do **not** open a public issue for security vulnerabilities — submit via [GitHub Private Vulnerability Reporting](https://github.com/MeRideBike/pgg-dotnet-api-starter/security/advisories/new).
+
+  - type: input
+    id: version
+    attributes:
+      label: Package version / commit SHA
+      placeholder: "e.g. 0.1.0"
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: Runtime & OS
+      placeholder: "e.g. .NET 10.0.x, Windows 11 x64 / Ubuntu 24.04 x64"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: Affected component
+      options:
+        - PGG.ApiStarter.Core
+        - PGG.ApiStarter.Api
+        - Build / Packaging / CI / fetch-deps
+        - Docs / Dockerfile
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal reproduction
+      render: csharp
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Pre-submission checklist
+      options:
+        - label: I confirmed this is not a security vulnerability requiring private disclosure.
+          required: true
+        - label: I searched existing issues to avoid duplicates.
+          required: true

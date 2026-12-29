@@ -1,0 +1,36 @@
+<Project>
+  <PropertyGroup>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Deterministic>true</Deterministic>
+    <ContinuousIntegrationBuild Condition="'$(CI)' == 'true'">true</ContinuousIntegrationBuild>
+    <DebugType>portable</DebugType>
+
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <EnableNETAnalyzers>true</EnableNETAnalyzers>
+    <AnalysisLevel>latest-recommended</AnalysisLevel>
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+
+    <NuGetAudit>true</NuGetAudit>
+    <NuGetAuditMode>all</NuGetAuditMode>
+    <NuGetAuditLevel>low</NuGetAuditLevel>
+    <WarningsAsErrors>$(WarningsAsErrors);NU1900;NU1901;NU1902;NU1903;NU1904</WarningsAsErrors>
+
+    <Version>0.1.0</Version>
+    <Authors>Ethan Bianchi / Pretty Good Games Studio</Authors>
+    <Company>Pretty Good Games Studio</Company>
+    <Copyright>Copyright (c) 2026 Ethan Bianchi / Pretty Good Games Studio</Copyright>
+    <PackageLicenseExpression>PolyForm-Noncommercial-1.0.0</PackageLicenseExpression>
+    <PackageTags>dotnet;aspnetcore;webapi;efcore;starter;diagnostics;pagination;email;retry;azure-sql</PackageTags>
+    <PackageProjectUrl>https://github.com/MeRideBike/pgg-dotnet-api-starter</PackageProjectUrl>
+    <PackageReleaseNotes>See https://github.com/MeRideBike/pgg-dotnet-api-starter/releases/tag/v$(Version) and CHANGELOG.md for release notes.</PackageReleaseNotes>
+    <RepositoryUrl>https://github.com/MeRideBike/pgg-dotnet-api-starter.git</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <RepositoryBranch>main</RepositoryBranch>
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
+    <EmbedUntrackedSources>true</EmbedUntrackedSources>
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+  </PropertyGroup>
+</Project>

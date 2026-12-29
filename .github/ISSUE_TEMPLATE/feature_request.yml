@@ -1,0 +1,32 @@
+name: Feature Request
+description: Propose a new feature or API enhancement for pgg-dotnet-api-starter.
+title: "feat: "
+labels: [ "enhancement" ]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed API or behavior
+      render: csharp
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+
+  - type: checkboxes
+    id: constraints
+    attributes:
+      label: Design constraint check
+      options:
+        - label: Keeps dependencies minimal and centrally pinned in Directory.Packages.props.
+          required: true

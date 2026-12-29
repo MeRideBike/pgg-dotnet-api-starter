@@ -1,0 +1,21 @@
+# .NET build artifacts
+bin/
+obj/
+artifacts/
+packages/*.nupkg
+packages/*.snupkg
+*.nupkg
+*.snupkg
+*.db
+*.db-shm
+*.db-wal
+*.user
+*.suo
+.vs/
+.vscode/
+.idea/
+TestResults/
+coverage/
+*.log
+.DS_Store
+Thumbs.db
