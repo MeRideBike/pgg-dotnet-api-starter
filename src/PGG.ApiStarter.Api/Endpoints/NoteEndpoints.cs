@@ -1,6 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
+using Microsoft.Extensions.Options;
 using PGG.ApiStarter.Api.Data;
 using PGG.ApiStarter.Api.Hosting;
 using PGG.ApiStarter.Api.Models;
@@ -77,7 +78,7 @@ public static partial class NoteEndpoints
         CreateNoteRequest request,
         StarterDbContext db,
         IEmailService emailService,
-        IConfiguration configuration,
+        IOptions<NotificationOptions> notificationOptions,
         TimeProvider timeProvider,
         ILoggerFactory loggerFactory,
         HttpContext httpContext,
@@ -113,10 +114,9 @@ public static partial class NoteEndpoints
         NoteItem created = await db.InRetryableTransactionAutoCommitAsync(
             async (ctx, token) =>
             {
-                if (ctx.ChangeTracker.HasChanges())
-                {
-                    ctx.ChangeTracker.Clear();
-                }
+                // Always clear tracked entities before (re)running so a retry after SaveChangesAsync
+                // succeeded (marking item Unchanged) cannot throw on duplicate tracked key.
+                ctx.ChangeTracker.Clear();
 
                 var item = new NoteItem
                 {
@@ -142,7 +142,7 @@ public static partial class NoteEndpoints
         // Send only to an operator-configured address (never an untrusted anonymous request recipient).
         // Treat post-commit email delivery as best-effort so transient SMTP failures do not return 500
         // and induce duplicate retries; use a transactional outbox for guaranteed delivery.
-        string? notifyRecipient = configuration["Notifications:NoteCreatedRecipient"];
+        string notifyRecipient = notificationOptions.Value.NoteCreatedRecipient;
         if (!string.IsNullOrWhiteSpace(notifyRecipient))
         {
             try
@@ -174,10 +174,7 @@ public static partial class NoteEndpoints
         bool deleted = await db.InRetryableTransactionAutoCommitAsync(
             async (ctx, token) =>
             {
-                if (ctx.ChangeTracker.HasChanges())
-                {
-                    ctx.ChangeTracker.Clear();
-                }
+                ctx.ChangeTracker.Clear();
 
                 NoteItem? existing = await ctx.Notes.FirstOrDefaultAsync(n => n.Id == id, token).ConfigureAwait(false);
                 if (existing is null)

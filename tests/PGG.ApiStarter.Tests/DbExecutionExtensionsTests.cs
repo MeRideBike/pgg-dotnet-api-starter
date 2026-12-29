@@ -130,6 +130,41 @@ public sealed class DbExecutionExtensionsTests : IDisposable
         Assert.Equal("Attempt-2", persisted.Title);
     }
 
+    [Fact]
+    public async Task InRetryableTransactionAutoCommitAsync_VerifySucceededFalse_RetriesAfterPostSaveFailure()
+    {
+        int attempts = 0;
+        Guid precomputedId = Guid.NewGuid();
+        DbContextOptions<StarterDbContext> retryingOptions = new DbContextOptionsBuilder<StarterDbContext>()
+            .UseSqlite(_connection, sqlite => sqlite.ExecutionStrategy(deps => new FailOnceRetryingStrategy(deps)))
+            .Options;
+
+        await using var db = new StarterDbContext(retryingOptions);
+
+        Guid id = await db.InRetryableTransactionAutoCommitAsync(
+            async (ctx, ct) =>
+            {
+                attempts++;
+                ctx.ChangeTracker.Clear();
+                var note = new NoteItem { Id = precomputedId, Title = "VerifyRetry", Content = "Once", CreatedUtc = DateTimeOffset.UtcNow, UpdatedUtc = DateTimeOffset.UtcNow };
+                ctx.Notes.Add(note);
+                await ctx.SaveChangesAsync(ct);
+                if (attempts == 1)
+                    throw new TimeoutException("simulated post-save transient failure");
+                return note.Id;
+            },
+            verifySucceeded: async (ctx, ct) =>
+            {
+                NoteItem? found = await ctx.Notes.AsNoTracking().FirstOrDefaultAsync(n => n.Id == precomputedId, ct);
+                return found is null ? new ExecutionResult<Guid>(false, Guid.Empty) : new ExecutionResult<Guid>(true, found.Id);
+            });
+
+        Assert.Equal(2, attempts);
+        Assert.Equal(precomputedId, id);
+        await using var verify = new StarterDbContext(_options);
+        Assert.Equal(1, await verify.Notes.CountAsync());
+    }
+
     private sealed class FailOnceRetryingStrategy(ExecutionStrategyDependencies dependencies)
         : ExecutionStrategy(dependencies, maxRetryCount: 2, maxRetryDelay: TimeSpan.FromMilliseconds(1))
     {

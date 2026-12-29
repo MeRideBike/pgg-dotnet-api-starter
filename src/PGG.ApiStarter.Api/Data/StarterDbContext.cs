@@ -10,7 +10,7 @@ public sealed class StarterDbContext(DbContextOptions<StarterDbContext> options)
         v => v.UtcTicks,
         v => new DateTimeOffset(v, TimeSpan.Zero));
 
-    private static readonly ValueConverter<DateTimeOffset?, long?> NullableUtcTicksConverter = new(
+    internal static readonly ValueConverter<DateTimeOffset?, long?> NullableUtcTicksConverter = new(
         v => v.HasValue ? v.Value.UtcTicks : null,
         v => v.HasValue ? new DateTimeOffset(v.Value, TimeSpan.Zero) : null);
 

@@ -195,10 +195,7 @@ public sealed class ForwardedHeadersAndSqliteTests
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
-            var converter = new Microsoft.EntityFrameworkCore.Storage.ValueConversion.ValueConverter<DateTimeOffset?, long?>(
-                v => v.HasValue ? v.Value.UtcTicks : null,
-                v => v.HasValue ? new DateTimeOffset(v.Value, TimeSpan.Zero) : null);
-            modelBuilder.Entity<NullableDateItem>().Property(i => i.ExpiresUtc).HasConversion(converter);
+            modelBuilder.Entity<NullableDateItem>().Property(i => i.ExpiresUtc).HasConversion(StarterDbContext.NullableUtcTicksConverter);
         }
     }
 }

@@ -15,12 +15,12 @@ docs
 **/*.db
 **/*.db-shm
 **/*.db-wal
-*.user
-*.suo
+**/*.user
+**/*.suo
 appsettings.Local.json
 **/appsettings.Local.json
-*.pfx
-*.pem
-*.key
+**/*.pfx
+**/*.pem
+**/*.key
 .env
 .env.*

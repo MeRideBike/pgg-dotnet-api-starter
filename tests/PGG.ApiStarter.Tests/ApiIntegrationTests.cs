@@ -173,7 +173,7 @@ public sealed class ApiIntegrationTests : IDisposable
         app.MapGet("/boom", () =>
         {
             throw new InvalidOperationException("sensitive-internal-detail");
-        });
+        }).RequireCors(Bootstrap.SpaCorsPolicy);
 
         await app.StartAsync();
         try

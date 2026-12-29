@@ -39,14 +39,16 @@ public static partial class Bootstrap
                 ApplySecurityHeaders(context.Response);
 
                 string origin = context.Request.Headers.Origin.ToString();
-                if (!string.IsNullOrWhiteSpace(origin) && cors.IsAllowedOrigin(origin))
+                Endpoint? originalEndpoint = context.Features.Get<IExceptionHandlerFeature>()?.Endpoint;
+                bool corsDisabled = originalEndpoint?.Metadata.GetMetadata<IDisableCorsAttribute>() is not null;
+                string? policyName = originalEndpoint?.Metadata.GetMetadata<IEnableCorsAttribute>()?.PolicyName;
+
+                if (!corsDisabled && !string.IsNullOrWhiteSpace(origin) && cors.IsAllowedOrigin(origin))
                 {
                     context.Response.Headers.AccessControlAllowOrigin = origin;
                     context.Response.Headers.Append("Vary", "Origin");
 
-                    Endpoint? originalEndpoint = context.Features.Get<IExceptionHandlerFeature>()?.Endpoint;
-                    string? policyName = originalEndpoint?.Metadata.GetMetadata<IEnableCorsAttribute>()?.PolicyName;
-                    if (!string.Equals(policyName, HealthCorsPolicy, StringComparison.Ordinal))
+                    if (string.Equals(policyName, SpaCorsPolicy, StringComparison.Ordinal))
                     {
                         context.Response.Headers.AccessControlAllowCredentials = "true";
                     }

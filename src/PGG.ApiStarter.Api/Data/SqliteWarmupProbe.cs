@@ -6,7 +6,7 @@ using PGG.ApiStarter.Core.Data;
 
 namespace PGG.ApiStarter.Api.Data;
 
-/// <summary>Applies <c>PRAGMA busy_timeout=5000;</c> on every opened SQLite connection to reduce transient lock errors.</summary>
+/// <summary>Applies <c>PRAGMA busy_timeout=5000; PRAGMA synchronous=NORMAL;</c> on every opened file-backed SQLite connection.</summary>
 public sealed class SqliteBusyTimeoutInterceptor : DbConnectionInterceptor
 {
     public override void ConnectionOpened(DbConnection connection, ConnectionEndEventData eventData)
@@ -14,7 +14,7 @@ public sealed class SqliteBusyTimeoutInterceptor : DbConnectionInterceptor
         if (connection is SqliteConnection sqlite && !IsInMemory(sqlite.ConnectionString))
         {
             using SqliteCommand cmd = sqlite.CreateCommand();
-            cmd.CommandText = "PRAGMA busy_timeout=5000;";
+            cmd.CommandText = "PRAGMA busy_timeout=5000; PRAGMA synchronous=NORMAL;";
             cmd.ExecuteNonQuery();
         }
     }
@@ -27,7 +27,7 @@ public sealed class SqliteBusyTimeoutInterceptor : DbConnectionInterceptor
         if (connection is SqliteConnection sqlite && !IsInMemory(sqlite.ConnectionString))
         {
             await using SqliteCommand cmd = sqlite.CreateCommand();
-            cmd.CommandText = "PRAGMA busy_timeout=5000;";
+            cmd.CommandText = "PRAGMA busy_timeout=5000; PRAGMA synchronous=NORMAL;";
             await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
     }
@@ -66,7 +66,6 @@ public sealed class SqliteWarmupProbe : IDbWarmupProbe
         if (!SqliteBusyTimeoutInterceptor.IsInMemory(connectionString))
         {
             await db.Database.ExecuteSqlRawAsync("PRAGMA journal_mode=WAL;", cancellationToken).ConfigureAwait(false);
-            await db.Database.ExecuteSqlRawAsync("PRAGMA synchronous=NORMAL;", cancellationToken).ConfigureAwait(false);
         }
     }
 }
