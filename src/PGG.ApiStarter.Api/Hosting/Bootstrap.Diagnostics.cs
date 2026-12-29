@@ -1,6 +1,7 @@
-using PGG.ApiStarter.Api.Data;
 using PGG.ApiStarter.Core.Data;
 using PGG.Diagnostics.AspNetCore;
+using PGG.Diagnostics.AspNetCore.Memory;
+using PGG.Diagnostics.AspNetCore.Threads;
 
 namespace PGG.ApiStarter.Api.Hosting;
 
@@ -21,31 +22,28 @@ public static partial class Bootstrap
 
         builder.Services.AddPggRequestLogging(builder.Configuration.GetSection("Diagnostics:RequestLogging"));
 
-        int threadPeriodMs = smokeTest
-            ? 100
-            : builder.Configuration.GetValue("Diagnostics:ThreadWatchdog:PeriodMs", 2000);
-        int threadInfoEveryN = smokeTest
-            ? 1
-            : builder.Configuration.GetValue("Diagnostics:ThreadWatchdog:InfoEveryNSamples", 15);
+        builder.Services.AddThreadWatchdog();
+        builder.Services.AddOptions<ThreadWatchOptions>()
+            .Configure<IConfiguration>((opts, config) =>
+            {
+                config.GetSection("Diagnostics:ThreadWatchdog").Bind(opts);
+                if (smokeTest)
+                {
+                    opts.PeriodMs = 100;
+                    opts.InfoEveryNSamples = 1;
+                }
+            });
 
-        builder.Services.AddThreadWatchdog(opts =>
-        {
-            opts.PeriodMs = threadPeriodMs;
-            opts.InfoEveryNSamples = threadInfoEveryN;
-        });
-
-        int memPeriodMs = smokeTest
-            ? 100
-            : builder.Configuration.GetValue("Diagnostics:MemoryWatchdog:PeriodMs", 30000);
-        double warnRssMb = builder.Configuration.GetValue("Diagnostics:MemoryWatchdog:WarnRssMb", 0d);
-        double warnHeapMb = builder.Configuration.GetValue("Diagnostics:MemoryWatchdog:WarnHeapMb", 0d);
-
-        builder.Services.AddMemoryWatchdog(opts =>
-        {
-            opts.PeriodMs = memPeriodMs;
-            opts.WarnRssMb = warnRssMb;
-            opts.WarnHeapMb = warnHeapMb;
-        });
+        builder.Services.AddMemoryWatchdog();
+        builder.Services.AddOptions<MemoryWatchOptions>()
+            .Configure<IConfiguration>((opts, config) =>
+            {
+                config.GetSection("Diagnostics:MemoryWatchdog").Bind(opts);
+                if (smokeTest)
+                {
+                    opts.PeriodMs = 100;
+                }
+            });
 
         builder.Services.AddOptions<HeartbeatOptions>().Configure(opts =>
         {

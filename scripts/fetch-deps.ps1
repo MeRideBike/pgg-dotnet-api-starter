@@ -21,13 +21,28 @@ if (Test-Path -LiteralPath $dest) {
         Write-Host "Verified existing $fileName ($existing)."
         return
     }
-    Write-Warning "Existing $fileName hash mismatch ($existing); re-downloading."
+    Write-Warning "Existing $fileName hash mismatch ($existing); removing and re-downloading."
+    Remove-Item -LiteralPath $dest -Force
 }
 
-$tmp = "$dest.tmp"
+$tmp = "$dest.$([Guid]::NewGuid().ToString('N')).tmp"
 try {
-    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-    Invoke-WebRequest -Uri $url -OutFile $tmp -UseBasicParsing -TimeoutSec 60
+    if ($PSVersionTable.PSVersion.Major -lt 7) {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    }
+
+    $maxAttempts = 3
+    for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
+        try {
+            Invoke-WebRequest -Uri $url -OutFile $tmp -UseBasicParsing -TimeoutSec 60
+            break
+        }
+        catch {
+            if ($attempt -eq $maxAttempts) { throw }
+            Start-Sleep -Seconds 2
+        }
+    }
+
     $actual = (Get-FileHash -Algorithm SHA256 -Path $tmp).Hash.ToLowerInvariant()
     if ($actual -ne $expectedSha256) {
         throw "SHA-256 verification failed for $fileName! Expected $expectedSha256, got $actual."

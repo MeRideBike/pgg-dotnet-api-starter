@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Net.Http.Json;
 using System.Text.Json;
 using PGG.ApiStarter.Api.Hosting;
@@ -31,7 +32,8 @@ public partial class Program
                 tempDbPath = Path.Combine(Path.GetTempPath(), $"pgg-api-starter-smoke-{Guid.NewGuid():N}.db");
                 builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
                 {
-                    ["ConnectionStrings:Default"] = $"Data Source={tempDbPath}",
+                    ["ConnectionStrings:Default"] = $"Data Source={tempDbPath};Pooling=False",
+                    ["DatabaseWarmup:InitialDelay"] = "00:00:00.1",
                     ["Urls"] = "http://127.0.0.1:0",
                     ["Email:Mode"] = "Console",
                     ["Email:LogBody"] = "false",
@@ -57,7 +59,7 @@ public partial class Program
             builder.ConfigureEmailAndServices();
             builder.ConfigureRateLimiting();
 
-            WebApplication app = builder.Build();
+            await using WebApplication app = builder.Build();
             app.ConfigureStarterPipeline();
             app.MapStarterEndpoints();
 
@@ -76,7 +78,6 @@ public partial class Program
             finally
             {
                 await app.StopAsync().ConfigureAwait(false);
-                await app.DisposeAsync().ConfigureAwait(false);
             }
 
             return 0;
@@ -100,9 +101,8 @@ public partial class Program
         var warmupState = services.GetRequiredService<DatabaseWarmupState>();
         using var http = new HttpClient { BaseAddress = new Uri(baseUrl) };
 
-        // Wait up to 5s for DatabaseWarmupService to complete.
-        DateTimeOffset deadline = DateTimeOffset.UtcNow.AddSeconds(5);
-        while (!warmupState.IsReady && DateTimeOffset.UtcNow < deadline)
+        long warmupStart = Stopwatch.GetTimestamp();
+        while (!warmupState.IsReady && Stopwatch.GetElapsedTime(warmupStart) < TimeSpan.FromSeconds(5))
         {
             await Task.Delay(50).ConfigureAwait(false);
         }
@@ -151,8 +151,8 @@ public partial class Program
         deleteResp.EnsureSuccessStatusCode();
 
         // Allow fast smoke-mode watchdogs and refresher to emit telemetry events.
-        DateTimeOffset eventDeadline = DateTimeOffset.UtcNow.AddSeconds(5);
-        while (DateTimeOffset.UtcNow < eventDeadline)
+        long eventStart = Stopwatch.GetTimestamp();
+        while (Stopwatch.GetElapsedTime(eventStart) < TimeSpan.FromSeconds(5))
         {
             var seen = capturedEvents.ToHashSet();
             bool hasReqLog = seen.Contains(1001) || seen.Contains(1002);
@@ -165,8 +165,14 @@ public partial class Program
             await Task.Delay(50).ConfigureAwait(false);
         }
 
-        string missing = string.Join(", ", RequiredSmokeEventIds.Concat([1001]).Where(e => !capturedEvents.Contains(e)));
-        throw new InvalidOperationException($"Smoke check failed: missing EventIds [{missing}].");
+        var finalSeen = capturedEvents.ToHashSet();
+        var missingList = RequiredSmokeEventIds.Where(e => !finalSeen.Contains(e)).Select(e => e.ToString(System.Globalization.CultureInfo.InvariantCulture)).ToList();
+        if (!finalSeen.Contains(1001) && !finalSeen.Contains(1002))
+        {
+            missingList.Add("1001/1002");
+        }
+
+        throw new InvalidOperationException($"Smoke check failed: missing EventIds [{string.Join(", ", missingList)}].");
     }
 
     private static void TryDeleteFile(string path)

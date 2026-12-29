@@ -44,6 +44,23 @@ public sealed class WebSecurityAndPolicyTests
 
         var anonymous = new ClaimsPrincipal(new ClaimsIdentity());
         Assert.False((await auth.AuthorizeAsync(anonymous, Policies.ApiRead)).Succeeded);
+        Assert.False((await auth.AuthorizeAsync(anonymous, Policies.Admin)).Succeeded);
+
+        // Unauthenticated ClaimsIdentity carrying Admin role claim must still be denied.
+        var spoofedUnauth = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim(ClaimTypes.Role, "Admin")]));
+        Assert.False((await auth.AuthorizeAsync(spoofedUnauth, Policies.Admin)).Succeeded);
+
+        var noRoleUser = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim("sub", "u1")],
+            authenticationType: "Test"));
+        Assert.False((await auth.AuthorizeAsync(noRoleUser, Policies.ApiRead)).Succeeded);
+
+        var permUser = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim("permission", "api:read"), new Claim("perm", "api:write")],
+            authenticationType: "Test"));
+        Assert.True((await auth.AuthorizeAsync(permUser, Policies.ApiRead)).Succeeded);
+        Assert.True((await auth.AuthorizeAsync(permUser, Policies.ApiWrite)).Succeeded);
 
         var scopedUser = new ClaimsPrincipal(new ClaimsIdentity(
             [new Claim("scope", "profile, API:WRITE"), new Claim("accountId", "42")],
@@ -78,7 +95,7 @@ public sealed class WebSecurityAndPolicyTests
         var context = new DefaultHttpContext { TraceIdentifier = "trace-fallback" };
         context.Request.Headers[CorrelationScopeMiddleware.HeaderName] = "req-42";
         context.User = new ClaimsPrincipal(new ClaimsIdentity(
-            [new Claim("accountId", "99\r\n")],
+            [new Claim("accountId", "99\r\n\u061C")],
             authenticationType: "Test"));
 
         var middleware = new CorrelationScopeMiddleware(_ => Task.CompletedTask, loggerFactory);
@@ -87,8 +104,8 @@ public sealed class WebSecurityAndPolicyTests
         Assert.Equal("req-42", context.Items[CorrelationScopeMiddleware.ItemKey]);
         Assert.NotNull(loggerFactory.LastScope);
         Assert.Equal("req-42", loggerFactory.LastScope["corrId"]);
-        Assert.Equal("99  ", loggerFactory.LastScope["accountId"]);
-        Assert.Equal("corrId=req-42 accountId=99  ", loggerFactory.LastScopeText);
+        Assert.Equal("99   ", loggerFactory.LastScope["accountId"]);
+        Assert.Equal("corrId=req-42 accountId=99   ", loggerFactory.LastScopeText);
     }
 
     private sealed class StubEnvironment(string environmentName) : IHostEnvironment

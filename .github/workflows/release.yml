@@ -154,9 +154,13 @@ jobs:
           echo "$sym_entries" | grep -qx "lib/net10.0/PGG.ApiStarter.Core.pdb" || { echo "::error::Missing PDB in $snupkg"; exit 1; }
           nuspec="$(unzip -p "$nupkg" PGG.ApiStarter.Core.nuspec)"
           echo "$nuspec" | grep -q '<license type="expression">PolyForm-Noncommercial-1.0.0</license>' || { echo "::error::Unexpected license in nuspec"; exit 1; }
-          echo "$nuspec" | grep -q 'id="Microsoft.EntityFrameworkCore"' || { echo "::error::Expected Microsoft.EntityFrameworkCore dependency in nuspec"; exit 1; }
+          echo "$nuspec" | grep -q 'id="Microsoft.EntityFrameworkCore" version="10.0.16"' || { echo "::error::Expected Microsoft.EntityFrameworkCore 10.0.16 dependency in nuspec"; exit 1; }
           if echo "$nuspec" | grep -q 'id="Microsoft.Data.SqlClient"'; then
             echo "::error::Core package must not depend on Microsoft.Data.SqlClient."
+            exit 1
+          fi
+          if echo "$nuspec" | grep -q 'id="PGG.Diagnostics.AspNetCore"'; then
+            echo "::error::Core package must not depend on PGG.Diagnostics.AspNetCore."
             exit 1
           fi
           awk -v ver="## [$version]" '

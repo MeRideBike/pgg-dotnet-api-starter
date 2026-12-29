@@ -23,7 +23,7 @@ public sealed class NoteConfiguration : IEntityTypeConfiguration<NoteItem>
             .IsRequired();
 
         builder.Property(n => n.Tags)
-            .HasJsonCollectionConversion(StarterJsonContext.Default.ListString, StringComparer.OrdinalIgnoreCase)
+            .HasJsonCollectionConversion(PersistenceJsonContext.Default.ListString, StringComparer.OrdinalIgnoreCase)
             .IsRequired();
 
         builder.Property(n => n.CreatedUtc)
@@ -32,6 +32,6 @@ public sealed class NoteConfiguration : IEntityTypeConfiguration<NoteItem>
         builder.Property(n => n.UpdatedUtc)
             .IsRequired();
 
-        builder.HasIndex(n => n.CreatedUtc);
+        builder.HasIndex(n => new { n.CreatedUtc, n.Id });
     }
 }

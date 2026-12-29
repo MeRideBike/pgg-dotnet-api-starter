@@ -1,3 +1,5 @@
+using Microsoft.AspNetCore.Cors.Infrastructure;
+using Microsoft.AspNetCore.Diagnostics;
 using PGG.ApiStarter.Api.Endpoints;
 using PGG.ApiStarter.Core.Data;
 using PGG.ApiStarter.Core.Web;
@@ -12,8 +14,11 @@ public static partial class Bootstrap
         ArgumentNullException.ThrowIfNull(app);
 
         app.UseForwardedHeaders();
-        app.ConfigureGlobalExceptionHandlerWithCors();
         app.UseSecurityHeaders();
+        app.ConfigureGlobalExceptionHandlerWithCors();
+        // NOTE: When adding authentication (e.g. OIDC/JWT), place app.UseAuthentication()
+        // BEFORE UseCorrelationScope() and UseRateLimiter() (keeping UseCors before UseRateLimiter
+        // so 429 responses retain CORS headers).
         app.UseCorrelationScope();
         app.UsePggRequestLogging();
         app.UseCors(SpaCorsPolicy);
@@ -30,12 +35,21 @@ public static partial class Bootstrap
         {
             handlerApp.Run(async context =>
             {
+                // Re-apply security headers because ExceptionHandlerMiddleware clears response headers.
+                ApplySecurityHeaders(context.Response);
+
                 string origin = context.Request.Headers.Origin.ToString();
                 if (!string.IsNullOrWhiteSpace(origin) && cors.IsAllowedOrigin(origin))
                 {
                     context.Response.Headers.AccessControlAllowOrigin = origin;
                     context.Response.Headers.Append("Vary", "Origin");
-                    context.Response.Headers.AccessControlAllowCredentials = "true";
+
+                    Endpoint? originalEndpoint = context.Features.Get<IExceptionHandlerFeature>()?.Endpoint;
+                    string? policyName = originalEndpoint?.Metadata.GetMetadata<IEnableCorsAttribute>()?.PolicyName;
+                    if (!string.Equals(policyName, HealthCorsPolicy, StringComparison.Ordinal))
+                    {
+                        context.Response.Headers.AccessControlAllowCredentials = "true";
+                    }
                 }
 
                 string? corrId = context.Items[CorrelationScopeMiddleware.ItemKey] as string;
@@ -59,11 +73,16 @@ public static partial class Bootstrap
 
         app.Use(static (context, next) =>
         {
-            context.Response.Headers.XContentTypeOptions = "nosniff";
-            context.Response.Headers.XFrameOptions = "DENY";
-            context.Response.Headers["Referrer-Policy"] = "no-referrer";
+            ApplySecurityHeaders(context.Response);
             return next();
         });
+    }
+
+    private static void ApplySecurityHeaders(HttpResponse response)
+    {
+        response.Headers.XContentTypeOptions = "nosniff";
+        response.Headers.XFrameOptions = "DENY";
+        response.Headers["Referrer-Policy"] = "no-referrer";
     }
 
     public static void MapStarterEndpoints(this WebApplication app)

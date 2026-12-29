@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using PGG.ApiStarter.Core.Web;
 
 namespace PGG.ApiStarter.Core.Data;
 
@@ -44,12 +45,20 @@ public sealed partial class DatabaseWarmupService : BackgroundService
     /// <inheritdoc />
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        if (stoppingToken.IsCancellationRequested)
+            return;
+
+        // Yield so synchronous probes (e.g. SQLite EnsureCreated) never block host startup/Kestrel binding.
+        await Task.Yield();
+
         TimeSpan delay = _options.InitialDelay;
         Func<Exception, bool> isTransient = _options.TransientErrorPredicate ?? SqlTransientErrorClassifier.IsTransient;
 
         while (!stoppingToken.IsCancellationRequested)
         {
             int attempt = _state.RecordAttempt(_timeProvider.GetUtcNow());
+            bool exhausted = _options.MaxAttempts > 0 && attempt >= _options.MaxAttempts;
+            TimeSpan scheduledDelay = exhausted ? TimeSpan.Zero : ApplyJitter(delay, _options.JitterFraction, _options.MaxDelay);
 
             try
             {
@@ -68,19 +77,22 @@ public sealed partial class DatabaseWarmupService : BackgroundService
             catch (Exception ex) when (SafeIsTransient(isTransient, ex))
             {
                 _state.RecordFailure(_timeProvider.GetUtcNow(), FormatErrorSummary(ex));
-                if (_logger.IsEnabled(LogLevel.Information))
+                if (!exhausted && _logger.IsEnabled(LogLevel.Information))
                 {
                     string errorType = ex.GetType().Name;
-                    LogWarmupTransient(_logger, attempt, errorType, delay);
+                    LogWarmupTransient(_logger, attempt, errorType, scheduledDelay);
                 }
             }
             catch (Exception ex)
             {
                 _state.RecordFailure(_timeProvider.GetUtcNow(), FormatErrorSummary(ex));
-                LogWarmupFailed(_logger, ex, attempt, delay);
+                if (!exhausted)
+                {
+                    LogWarmupFailed(_logger, ex, attempt, scheduledDelay);
+                }
             }
 
-            if (_options.MaxAttempts > 0 && attempt >= _options.MaxAttempts)
+            if (exhausted)
             {
                 LogWarmupExhausted(_logger, attempt);
                 return;
@@ -88,7 +100,7 @@ public sealed partial class DatabaseWarmupService : BackgroundService
 
             try
             {
-                await Task.Delay(delay, _timeProvider, stoppingToken).ConfigureAwait(false);
+                await Task.Delay(scheduledDelay, _timeProvider, stoppingToken).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
@@ -96,8 +108,20 @@ public sealed partial class DatabaseWarmupService : BackgroundService
             }
 
             double nextSeconds = Math.Min(delay.TotalSeconds * _options.BackoffFactor, _options.MaxDelay.TotalSeconds);
-            delay = double.IsFinite(nextSeconds) ? TimeSpan.FromSeconds(nextSeconds) : _options.MaxDelay;
+            delay = double.IsFinite(nextSeconds)
+                ? TimeSpan.FromSeconds(Math.Min(nextSeconds, DatabaseWarmupOptions.MaxTimerDelay.TotalSeconds))
+                : _options.MaxDelay;
         }
+    }
+
+    private static TimeSpan ApplyJitter(TimeSpan baseDelay, double jitterFraction, TimeSpan maxDelay)
+    {
+        if (jitterFraction <= 0.0 || baseDelay <= TimeSpan.Zero)
+            return baseDelay;
+
+        double factor = 1.0 + (((Random.Shared.NextDouble() * 2.0) - 1.0) * jitterFraction);
+        double ms = Math.Clamp(baseDelay.TotalMilliseconds * factor, 0.0, Math.Min(maxDelay.TotalMilliseconds, DatabaseWarmupOptions.MaxTimerDelay.TotalMilliseconds));
+        return TimeSpan.FromMilliseconds(ms);
     }
 
     private static bool SafeIsTransient(Func<Exception, bool> predicate, Exception ex)
@@ -112,23 +136,8 @@ public sealed partial class DatabaseWarmupService : BackgroundService
         }
     }
 
-    private static string FormatErrorSummary(Exception ex)
-    {
-        string raw = $"{ex.GetType().Name}: {ex.Message}";
-        if (raw.Length > MaxErrorSummaryLength)
-        {
-            raw = raw[..MaxErrorSummaryLength];
-        }
-
-        char[] sanitized = new char[raw.Length];
-        for (int i = 0; i < raw.Length; i++)
-        {
-            char c = raw[i];
-            sanitized[i] = char.IsControl(c) ? ' ' : c;
-        }
-
-        return new string(sanitized);
-    }
+    private static string FormatErrorSummary(Exception ex) =>
+        LogControlSanitizer.Sanitize($"{ex.GetType().Name}: {ex.Message}", MaxErrorSummaryLength, appendEllipsis: false);
 
     [LoggerMessage(EventId = 3101, Level = LogLevel.Information, Message = "Database warmup succeeded after {Attempts} attempt(s).")]
     private static partial void LogWarmupSucceeded(ILogger logger, int attempts);

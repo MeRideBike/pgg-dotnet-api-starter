@@ -55,7 +55,7 @@ public static class JsonCollectionConverter
         return new ValueComparer<List<T>>(
             (a, b) => AreEqual(a, b, comparer),
             v => ComputeHashCode(v, comparer),
-            v => v == null ? new List<T>() : new List<T>(v));
+            v => v == null ? null! : new List<T>(v));
     }
 
     private static bool AreEqual<T>(List<T>? a, List<T>? b, IEqualityComparer<T> comparer)

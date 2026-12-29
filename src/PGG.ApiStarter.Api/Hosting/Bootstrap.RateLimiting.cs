@@ -1,3 +1,4 @@
+using System.Net;
 using System.Security.Claims;
 using System.Threading.RateLimiting;
 using PGG.ApiStarter.Core.Web;
@@ -30,17 +31,19 @@ public static partial class Bootstrap
 
             static string PartitionByIdentityOrIp(HttpContext ctx)
             {
-                string? raw =
-                    ctx.User?.FindFirst("accountId")?.Value ??
-                    ctx.User?.FindFirst("aid")?.Value ??
-                    ctx.User?.FindFirst(ClaimTypes.NameIdentifier)?.Value ??
-                    ctx.User?.FindFirst("sub")?.Value;
+                if (ctx.User?.Identity?.IsAuthenticated == true)
+                {
+                    string? raw =
+                        ctx.User.FindFirst("accountId")?.Value ??
+                        ctx.User.FindFirst("aid")?.Value ??
+                        ctx.User.FindFirst(ClaimTypes.NameIdentifier)?.Value ??
+                        ctx.User.FindFirst("sub")?.Value;
 
-                if (!string.IsNullOrWhiteSpace(raw) && ctx.User?.Identity?.IsAuthenticated == true)
-                    return $"uid:{raw}";
+                    if (!string.IsNullOrWhiteSpace(raw))
+                        return $"uid:{raw}";
+                }
 
-                string ip = ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown";
-                return $"ip:{ip}";
+                return $"ip:{NormalizeClientKey(ctx.Connection.RemoteIpAddress)}";
             }
 
             options.AddPolicy(Policies.RateLimits.ReadStandard, httpContext =>
@@ -78,5 +81,27 @@ public static partial class Bootstrap
                         QueueLimit = 0
                     }));
         });
+    }
+
+    internal static string NormalizeClientKey(IPAddress? address)
+    {
+        if (address is null)
+            return "unknown";
+
+        if (address.IsIPv4MappedToIPv6)
+            address = address.MapToIPv4();
+
+        if (address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6 && !IPAddress.IsLoopback(address))
+        {
+            // Group IPv6 clients by /64 prefix to prevent trivial per-request bucket rotation.
+            Span<byte> bytes = stackalloc byte[16];
+            if (address.TryWriteBytes(bytes, out int written) && written == 16)
+            {
+                bytes[8..].Clear();
+                return $"{new IPAddress(bytes)}/64";
+            }
+        }
+
+        return address.ToString();
     }
 }

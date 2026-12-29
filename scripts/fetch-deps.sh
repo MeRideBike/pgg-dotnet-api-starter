@@ -25,12 +25,13 @@ if [[ -f "${dest}" ]]; then
     echo "Verified existing ${file_name} (${existing})."
     exit 0
   fi
-  echo "WARNING: Existing ${file_name} hash mismatch (${existing}); re-downloading." >&2
+  echo "WARNING: Existing ${file_name} hash mismatch (${existing}); removing and re-downloading." >&2
+  rm -f "${dest}"
 fi
 
-tmp="${dest}.tmp"
+tmp="$(mktemp "${packages_dir}/.fetch-deps.XXXXXX")"
 trap 'rm -f "${tmp}"' EXIT
-curl -fsSL --retry 3 --retry-delay 2 --max-time 60 -o "${tmp}" "${url}"
+curl --proto '=https' --tlsv1.2 -fsSL --retry 3 --retry-delay 2 --max-time 60 -o "${tmp}" "${url}"
 actual="$(check_hash "${tmp}")"
 if [[ "${actual}" != "${expected_sha256}" ]]; then
   echo "ERROR: SHA-256 verification failed for ${file_name}! Expected ${expected_sha256}, got ${actual}." >&2

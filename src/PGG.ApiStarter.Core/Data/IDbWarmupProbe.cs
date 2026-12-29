@@ -1,5 +1,6 @@
 using System.Collections.Frozen;
 using System.Data.Common;
+using Microsoft.Extensions.Options;
 
 namespace PGG.ApiStarter.Core.Data;
 
@@ -124,14 +125,23 @@ public sealed class DatabaseWarmupState
 /// </summary>
 public sealed class DatabaseWarmupOptions
 {
+    /// <summary>Maximum permitted delay supported by <see cref="Task.Delay(TimeSpan, TimeProvider, CancellationToken)"/> (~49.7 days).</summary>
+    public static readonly TimeSpan MaxTimerDelay = TimeSpan.FromMilliseconds(uint.MaxValue - 2);
+
     /// <summary>Gets or sets the initial delay before the first retry. Defaults to 5 seconds.</summary>
     public TimeSpan InitialDelay { get; set; } = TimeSpan.FromSeconds(5);
 
     /// <summary>Gets or sets the exponential backoff multiplier per failed attempt. Defaults to 1.5.</summary>
     public double BackoffFactor { get; set; } = 1.5;
 
-    /// <summary>Gets or sets the maximum retry delay cap. Defaults to 60 seconds.</summary>
+    /// <summary>Gets or sets the maximum retry delay cap (at most <see cref="MaxTimerDelay"/>). Defaults to 60 seconds.</summary>
     public TimeSpan MaxDelay { get; set; } = TimeSpan.FromSeconds(60);
+
+    /// <summary>
+    /// Gets or sets the optional symmetric jitter fraction applied to each retry delay (<c>0.0..0.5</c>)
+    /// to reduce thundering-herd wakeups against auto-paused databases. Defaults to <c>0.0</c>.
+    /// </summary>
+    public double JitterFraction { get; set; }
 
     /// <summary>
     /// Gets or sets the maximum number of warmup attempts (<c>0</c> retries indefinitely until host shutdown).
@@ -154,13 +164,50 @@ public sealed class DatabaseWarmupOptions
     public void Validate()
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(InitialDelay, TimeSpan.Zero);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(InitialDelay, MaxTimerDelay);
         ArgumentOutOfRangeException.ThrowIfLessThan(MaxDelay, InitialDelay);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(MaxDelay, MaxTimerDelay);
+
         if (!double.IsFinite(BackoffFactor) || BackoffFactor < 1.0)
         {
             throw new ArgumentOutOfRangeException(nameof(BackoffFactor), BackoffFactor, "BackoffFactor must be finite and >= 1.0.");
         }
 
+        if (!double.IsFinite(JitterFraction) || JitterFraction is < 0.0 or > 0.5)
+        {
+            throw new ArgumentOutOfRangeException(nameof(JitterFraction), JitterFraction, "JitterFraction must be finite and between 0.0 and 0.5.");
+        }
+
         ArgumentOutOfRangeException.ThrowIfNegative(MaxAttempts);
+
+        if (InitialDelay == TimeSpan.Zero && MaxAttempts == 0)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(InitialDelay),
+                InitialDelay,
+                "InitialDelay must be greater than zero when MaxAttempts is 0 to prevent a tight retry spin loop.");
+        }
+    }
+}
+
+/// <summary>Startup options validator for <see cref="DatabaseWarmupOptions"/>.</summary>
+public sealed class DatabaseWarmupOptionsValidator : IValidateOptions<DatabaseWarmupOptions>
+{
+    /// <inheritdoc />
+    public ValidateOptionsResult Validate(string? name, DatabaseWarmupOptions options)
+    {
+        if (options is null)
+            return ValidateOptionsResult.Fail("DatabaseWarmupOptions cannot be null.");
+
+        try
+        {
+            options.Validate();
+            return ValidateOptionsResult.Success;
+        }
+        catch (ArgumentOutOfRangeException ex)
+        {
+            return ValidateOptionsResult.Fail(ex.Message);
+        }
     }
 }
 
@@ -171,6 +218,7 @@ public sealed class DatabaseWarmupOptions
 public static class SqlTransientErrorClassifier
 {
     private const int MaxInnerDepth = 16;
+    private const int MaxVisitedNodes = 64;
 
     /// <summary>
     /// Azure SQL / SQL Server error codes commonly seen during serverless auto-pause resume or transient blips:
@@ -200,34 +248,48 @@ public static class SqlTransientErrorClassifier
     }
 
     /// <summary>
-    /// Returns <see langword="true"/> when <paramref name="exception"/> (or an inner exception up to depth 16)
-    /// represents a BCL transient failure (<see cref="TimeoutException"/> or <see cref="DbException.IsTransient"/>).
+    /// Returns <see langword="true"/> when <paramref name="exception"/> (or an inner exception up to depth 16,
+    /// max 64 visited nodes, cycle-safe) represents a BCL transient failure (<see cref="TimeoutException"/>
+    /// or <see cref="DbException.IsTransient"/>).
     /// </summary>
     public static bool IsTransient(Exception exception)
     {
         ArgumentNullException.ThrowIfNull(exception);
 
-        Exception? current = exception;
-        for (int depth = 0; current is not null && depth < MaxInnerDepth; depth++)
+        var stack = new Stack<(Exception Ex, int Depth)>();
+        var visited = new HashSet<Exception>(ReferenceEqualityComparer.Instance);
+        stack.Push((exception, 0));
+
+        while (stack.Count > 0 && visited.Count < MaxVisitedNodes)
         {
+            (Exception current, int depth) = stack.Pop();
+            if (!visited.Add(current))
+                continue;
+
             if (current is TimeoutException)
                 return true;
 
             if (current is DbException dbEx && dbEx.IsTransient)
                 return true;
 
+            if (depth + 1 >= MaxInnerDepth)
+                continue;
+
             if (current is AggregateException agg)
             {
-                foreach (Exception inner in agg.Flatten().InnerExceptions)
+                var inners = agg.InnerExceptions;
+                for (int i = inners.Count - 1; i >= 0; i--)
                 {
-                    if (depth + 1 < MaxInnerDepth && IsTransient(inner))
-                        return true;
+                    if (inners[i] is not null)
+                    {
+                        stack.Push((inners[i], depth + 1));
+                    }
                 }
-
-                return false;
             }
-
-            current = current.InnerException;
+            else if (current.InnerException is not null)
+            {
+                stack.Push((current.InnerException, depth + 1));
+            }
         }
 
         return false;

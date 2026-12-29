@@ -8,6 +8,7 @@ namespace PGG.ApiStarter.Core.Web;
 /// <summary>
 /// Middleware that sanitizes inbound <c>X-Correlation-Id</c> headers, echoes the safe correlation ID
 /// on the HTTP response, stores it in <see cref="HttpContext.Items"/>, and opens a structured log scope.
+/// Place <c>UseAuthentication()</c> before this middleware if <c>accountId</c> scope enrichment is desired.
 /// </summary>
 public sealed class CorrelationScopeMiddleware
 {
@@ -120,29 +121,12 @@ public sealed class CorrelationScopeMiddleware
         return new string(buffer);
     }
 
-    private static string SanitizeScopeValue(string value)
-    {
-        int len = Math.Min(value.Length, MaxLength);
-        Span<char> buffer = stackalloc char[len];
-        for (int i = 0; i < len; i++)
-        {
-            char c = value[i];
-            buffer[i] = IsSafeLogChar(c) ? c : ' ';
-        }
-
-        return new string(buffer);
-    }
+    private static string SanitizeScopeValue(string value) =>
+        LogControlSanitizer.Sanitize(value, MaxLength, appendEllipsis: false);
 
     private static bool IsSafeTokenChar(char c) =>
         c is (>= 'A' and <= 'Z') or (>= 'a' and <= 'z') or (>= '0' and <= '9')
             or '.' or '_' or '-' or ':' or '/';
-
-    private static bool IsSafeLogChar(char c) =>
-        c >= 0x20 && c != 0x7F && c is not (>= '\u0080' and <= '\u009F')
-            and not '\u2028' and not '\u2029'
-            and not (>= '\u202A' and <= '\u202E')
-            and not (>= '\u2066' and <= '\u2069')
-            and not '\u200E' and not '\u200F';
 }
 
 /// <summary>Pipeline extension methods for <see cref="CorrelationScopeMiddleware"/>.</summary>

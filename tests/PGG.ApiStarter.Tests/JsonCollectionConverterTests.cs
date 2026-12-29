@@ -89,5 +89,7 @@ public sealed class JsonCollectionConverterTests : IDisposable
         List<string> snapshot = comparer.Snapshot(left);
         left.Add("TagC");
         Assert.False(comparer.Equals(left, snapshot));
+
+        Assert.True(comparer.Equals(null, comparer.Snapshot(null!)));
     }
 }

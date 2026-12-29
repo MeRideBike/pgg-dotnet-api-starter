@@ -45,11 +45,33 @@ public sealed class DatabaseWarmupTests
     public void DatabaseWarmupOptions_Validate_RejectsInvalidBounds()
     {
         Assert.Throws<ArgumentOutOfRangeException>(() => new DatabaseWarmupOptions { InitialDelay = TimeSpan.FromSeconds(-1) }.Validate());
+        Assert.Throws<ArgumentOutOfRangeException>(() => new DatabaseWarmupOptions { InitialDelay = TimeSpan.Zero, MaxAttempts = 0 }.Validate());
         Assert.Throws<ArgumentOutOfRangeException>(() => new DatabaseWarmupOptions { InitialDelay = TimeSpan.FromSeconds(10), MaxDelay = TimeSpan.FromSeconds(5) }.Validate());
+        Assert.Throws<ArgumentOutOfRangeException>(() => new DatabaseWarmupOptions { MaxDelay = TimeSpan.FromDays(60) }.Validate());
         Assert.Throws<ArgumentOutOfRangeException>(() => new DatabaseWarmupOptions { BackoffFactor = 0.5 }.Validate());
         Assert.Throws<ArgumentOutOfRangeException>(() => new DatabaseWarmupOptions { BackoffFactor = double.NaN }.Validate());
         Assert.Throws<ArgumentOutOfRangeException>(() => new DatabaseWarmupOptions { BackoffFactor = double.PositiveInfinity }.Validate());
+        Assert.Throws<ArgumentOutOfRangeException>(() => new DatabaseWarmupOptions { JitterFraction = -0.1 }.Validate());
+        Assert.Throws<ArgumentOutOfRangeException>(() => new DatabaseWarmupOptions { JitterFraction = 0.6 }.Validate());
+        Assert.Throws<ArgumentOutOfRangeException>(() => new DatabaseWarmupOptions { JitterFraction = double.NaN }.Validate());
         Assert.Throws<ArgumentOutOfRangeException>(() => new DatabaseWarmupOptions { MaxAttempts = -1 }.Validate());
+
+        // Zero InitialDelay is allowed when MaxAttempts is finite.
+        new DatabaseWarmupOptions { InitialDelay = TimeSpan.Zero, MaxAttempts = 3 }.Validate();
+    }
+
+    [Fact]
+    public void SqlTransientErrorClassifier_EnforcesDepthLimitAcrossInterleavedAggregateExceptions()
+    {
+        Exception chain = new TimeoutException("too deep");
+        for (int i = 0; i < 20; i++)
+        {
+            chain = i % 2 == 0
+                ? new AggregateException(chain)
+                : new InvalidOperationException("wrap", chain);
+        }
+
+        Assert.False(SqlTransientErrorClassifier.IsTransient(chain));
     }
 
     [Fact]
@@ -100,7 +122,7 @@ public sealed class DatabaseWarmupTests
     [Fact]
     public async Task DatabaseWarmupService_StopsAtMaxAttempts_AndSanitizesErrorSummary()
     {
-        string noisy = new string('x', 400) + "\r\n\0";
+        string noisy = new string('x', 400) + "\u2028\u202E\u061C\r\n\0";
         var probe = new SequenceWarmupProbe([new InvalidOperationException(noisy), new InvalidOperationException(noisy)]);
 
         var services = new ServiceCollection();
@@ -132,8 +154,11 @@ public sealed class DatabaseWarmupTests
         Assert.Equal(2, snap.Attempts);
         Assert.NotNull(snap.LastErrorMessage);
         Assert.True(snap.LastErrorMessage.Length <= 256);
-        Assert.DoesNotContain("\r", snap.LastErrorMessage);
-        Assert.DoesNotContain("\n", snap.LastErrorMessage);
+        Assert.DoesNotContain("\r", snap.LastErrorMessage, StringComparison.Ordinal);
+        Assert.DoesNotContain("\n", snap.LastErrorMessage, StringComparison.Ordinal);
+        Assert.DoesNotContain("\u2028", snap.LastErrorMessage, StringComparison.Ordinal);
+        Assert.DoesNotContain("\u202E", snap.LastErrorMessage, StringComparison.Ordinal);
+        Assert.DoesNotContain("\u061C", snap.LastErrorMessage, StringComparison.Ordinal);
     }
 
     private sealed class SequenceWarmupProbe(IEnumerable<Exception?> outcomes) : IDbWarmupProbe

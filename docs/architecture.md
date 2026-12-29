@@ -5,9 +5,9 @@
 ```mermaid
 flowchart LR
     Client["HTTP Client / SPA"] --> FWD["UseForwardedHeaders (fail-closed)"]
-    FWD --> ERR["GlobalExceptionHandler (+CORS on 500)"]
-    ERR --> SEC["Security Headers"]
-    SEC --> CORR["CorrelationScopeMiddleware"]
+    FWD --> SEC["UseSecurityHeaders"]
+    SEC --> ERR["GlobalExceptionHandler (+CORS & sec headers on 500)"]
+    ERR --> CORR["CorrelationScopeMiddleware"]
     CORR --> REQ["UsePggRequestLogging (PGG.Diagnostics)"]
     REQ --> CORS["UseCors ('spa')"]
     CORS --> RL["UseRateLimiter"]
@@ -35,7 +35,8 @@ flowchart LR
 
 ## Key Invariants
 
-- **Fail-closed defaults:** `ForwardedHeaders.None` until explicit proxies/CIDRs are configured; `TrustForwardedHeaders = false` on `RequestLogMiddleware`; `CorsPolicyEvaluator` denies all origins unless listed (or Development localhost); `EmailSettings.Mode = Console` with `LogBody = false`; SMTP requires `EnableSsl = true` unless `AllowInsecureSmtp = true`.
-- **Single-instance CORS evaluator:** Captured directly by delegate callbacks to avoid `BuildServiceProvider()` leaks.
+- **Fail-closed defaults:** `ForwardedHeaders.None` until explicit proxies/CIDRs are configured (`XForwardedHost` stays disabled unless `TrustForwardedHost = true` with explicit `AllowedHosts`); `TrustForwardedHeaders = false` on `RequestLogMiddleware`; `CorsPolicyEvaluator` denies all origins unless listed (or Development localhost); `EmailSettings.Mode = Console` with `LogBody = false`; SMTP requires `EnableSsl = true` unless `AllowInsecureSmtp = true`.
+- **Pipeline auth note:** When adding authentication, insert `UseAuthentication()` before `UseCorrelationScope()` and `UseRateLimiter()` so `accountId` scopes and `uid:` rate-limit partitions populate correctly.
+- **Single-instance CORS evaluator:** Captured directly by delegate callbacks to avoid `BuildServiceProvider()` leaks; global `500` handler omits `Access-Control-Allow-Credentials` on credential-less `HealthCorsPolicy` routes and re-applies security headers.
 - **No silent sensitive leaks:** `/readyz` omits raw exception messages; `ConsoleEmailService` redacts bodies by default; global 500 handler returns a uniform envelope without stack traces or internal messages.
 - **No open-relay endpoint:** `POST /api/notes` sends notifications solely to operator-configured `Notifications:NoteCreatedRecipient`, never to request-supplied addresses.

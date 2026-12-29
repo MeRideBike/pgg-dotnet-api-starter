@@ -11,7 +11,7 @@ public static class Policies
     /// <summary>Strict administrator role policy.</summary>
     public const string Admin = "Admin";
 
-    /// <summary>Authenticated read access (or explicit <c>api:read</c> permission/scope claim).</summary>
+    /// <summary>Authenticated read access requiring role <c>Admin</c>, <c>Editor</c>, or <c>Reader</c>, or an explicit <c>api:read</c> permission/perm/scope claim.</summary>
     public const string ApiRead = "api:read";
 
     /// <summary>Write access for elevated roles or explicit <c>api:write</c> permission/scope claim.</summary>
@@ -38,7 +38,7 @@ public static class Policies
     {
         ArgumentNullException.ThrowIfNull(options);
 
-        options.AddPolicy(Admin, p => p.RequireRole("Admin"));
+        options.AddPolicy(Admin, p => p.RequireAuthenticatedUser().RequireRole("Admin"));
 
         options.AddPolicy(ApiRead, p =>
             p.RequireAssertion(ctx =>

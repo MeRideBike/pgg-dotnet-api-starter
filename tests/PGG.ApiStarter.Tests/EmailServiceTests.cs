@@ -53,6 +53,80 @@ public sealed class EmailServiceTests
             FromName = "Bad\r\nName",
             SmtpHost = "smtp.example.com"
         }).Failed);
+
+        Assert.True(validator.Validate(null, new EmailSettings { Mode = EmailMode.Console, TimeoutMs = 50 }).Failed);
+        Assert.True(validator.Validate(null, new EmailSettings { Mode = EmailMode.Console, FromName = "Bad\tName" }).Failed);
+        Assert.True(validator.Validate(null, new EmailSettings { Mode = EmailMode.Smtp, FromAddress = "not-an-email", SmtpHost = "smtp.example.com" }).Failed);
+        Assert.True(validator.Validate(null, new EmailSettings { Mode = EmailMode.Smtp, FromAddress = "sender@example.com", SmtpHost = "bad host" }).Failed);
+        Assert.True(validator.Validate(null, new EmailSettings { Mode = EmailMode.Smtp, FromAddress = "sender@example.com", SmtpHost = "smtp.example.com", SmtpPort = 70000 }).Failed);
+        Assert.True(validator.Validate(null, new EmailSettings { Mode = EmailMode.Smtp, FromAddress = "sender@example.com", SmtpHost = "smtp.example.com", Password = "pw-only" }).Failed);
+    }
+
+    [Fact]
+    public async Task ConsoleEmailService_SanitizesUnicodeBidiAndTruncatesSurrogatePairsSafely()
+    {
+        var logger = new CapturingLogger<ConsoleEmailService>();
+        var verbose = new ConsoleEmailService(Options.Create(new EmailSettings { LogBody = true }), logger);
+
+        string payload = new string('a', 2047) + "😀";
+        await verbose.SendAsync("user@example.com", "Hi\u2028\u202E\u061C", payload);
+
+        Assert.DoesNotContain("\u2028", logger.Messages[0], StringComparison.Ordinal);
+        Assert.DoesNotContain("\u202E", logger.Messages[0], StringComparison.Ordinal);
+        Assert.DoesNotContain("\u061C", logger.Messages[0], StringComparison.Ordinal);
+        Assert.DoesNotContain(logger.Messages[0], char.IsHighSurrogate);
+    }
+
+    [Fact]
+    public async Task SmtpTransport_EnforcesFailClosedTls()
+    {
+        var transport = new SystemNetSmtpTransport();
+        using var message = new MailMessage("a@example.com", "b@example.com", "Subj", "Body");
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            transport.SendAsync(message, new EmailSettings { EnableSsl = false, AllowInsecureSmtp = false }, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task SmtpTransport_EnforcesAsyncTimeoutAgainstStalledServer()
+    {
+        using var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        listener.Start();
+        int port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+
+        using var acceptCts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        Task serverTask = Task.Run(async () =>
+        {
+            using var client = await listener.AcceptTcpClientAsync(acceptCts.Token);
+            // Hold the socket open without replying to emulate a stalled/tarpitting SMTP relay.
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(5), acceptCts.Token);
+            }
+            catch (OperationCanceledException)
+            {
+            }
+        });
+
+        var transport = new SystemNetSmtpTransport();
+        using var message = new MailMessage("a@example.com", "b@example.com", "Subj", "Body");
+        var settings = new EmailSettings
+        {
+            Mode = EmailMode.Smtp,
+            FromAddress = "a@example.com",
+            SmtpHost = "127.0.0.1",
+            SmtpPort = port,
+            EnableSsl = false,
+            AllowInsecureSmtp = true,
+            TimeoutMs = 200
+        };
+
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        await Assert.ThrowsAsync<TimeoutException>(() => transport.SendAsync(message, settings, CancellationToken.None));
+        sw.Stop();
+        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(3), $"Expected async SMTP timeout near 200ms, got {sw.Elapsed}.");
+
+        await acceptCts.CancelAsync();
+        await serverTask;
     }
 
     [Fact]
@@ -109,6 +183,10 @@ public sealed class EmailServiceTests
         transport.NextException = new OperationCanceledException();
         await Assert.ThrowsAsync<OperationCanceledException>(() => service.SendAsync("to@example.com", "Cancel", "Body"));
         Assert.Contains(logger.EventIds, id => id == 3212);
+
+        transport.NextException = new TimeoutException("timed out");
+        await Assert.ThrowsAsync<TimeoutException>(() => service.SendAsync("to@example.com", "Timeout", "Body"));
+        Assert.Contains(logger.EventIds, id => id == 3214);
     }
 
     [Fact]

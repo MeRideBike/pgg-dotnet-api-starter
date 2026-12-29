@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using PGG.ApiStarter.Api.Data;
 using PGG.ApiStarter.Api.Hosting;
 using PGG.ApiStarter.Api.Models;
@@ -9,8 +10,9 @@ using PGG.ApiStarter.Core.Web;
 
 namespace PGG.ApiStarter.Api.Endpoints;
 
-public static class NoteEndpoints
+public static partial class NoteEndpoints
 {
+    private const int MaxRawTags = 64;
     private const int MaxTags = 10;
     private const int MaxTagLength = 32;
 
@@ -77,6 +79,7 @@ public static class NoteEndpoints
         IEmailService emailService,
         IConfiguration configuration,
         TimeProvider timeProvider,
+        ILoggerFactory loggerFactory,
         HttpContext httpContext,
         CancellationToken ct)
     {
@@ -92,39 +95,69 @@ public static class NoteEndpoints
             return Results.BadRequest(ApiResponse.Fail(message, corrId));
         }
 
+        string trimmedTitle = request.Title.Trim();
+        if (ContainsUnsafeTitleChars(trimmedTitle))
+        {
+            return Results.BadRequest(ApiResponse.Fail("Title must not contain control or bidirectional formatting characters.", corrId));
+        }
+
         if (!TryNormalizeTags(request.Tags, out List<string> tags, out string? tagError))
         {
             return Results.BadRequest(ApiResponse.Fail(tagError!, corrId));
         }
 
+        // Generate the entity ID outside the retry delegate and provide verifySucceeded so a lost-ACK
+        // commit under EnableRetryOnFailure cannot produce duplicate rows.
+        Guid noteId = Guid.NewGuid();
         DateTimeOffset now = timeProvider.GetUtcNow();
-        NoteItem created = await db.InRetryableTransactionAutoCommitAsync(async (ctx, token) =>
-        {
-            var item = new NoteItem
+        NoteItem created = await db.InRetryableTransactionAutoCommitAsync(
+            async (ctx, token) =>
             {
-                Id = Guid.NewGuid(),
-                Title = request.Title.Trim(),
-                Content = request.Content.Trim(),
-                Tags = tags,
-                CreatedUtc = now,
-                UpdatedUtc = now
-            };
+                if (ctx.ChangeTracker.HasChanges())
+                {
+                    ctx.ChangeTracker.Clear();
+                }
 
-            ctx.Notes.Add(item);
-            await ctx.SaveChangesAsync(token).ConfigureAwait(false);
-            return item;
-        }, ct).ConfigureAwait(false);
+                var item = new NoteItem
+                {
+                    Id = noteId,
+                    Title = trimmedTitle,
+                    Content = request.Content.Trim(),
+                    Tags = tags,
+                    CreatedUtc = now,
+                    UpdatedUtc = now
+                };
+
+                ctx.Notes.Add(item);
+                await ctx.SaveChangesAsync(token).ConfigureAwait(false);
+                return item;
+            },
+            verifySucceeded: async (ctx, token) =>
+            {
+                NoteItem? persisted = await ctx.Notes.AsNoTracking().FirstOrDefaultAsync(n => n.Id == noteId, token).ConfigureAwait(false);
+                return persisted is null ? new ExecutionResult<NoteItem>(false, default!) : new ExecutionResult<NoteItem>(true, persisted);
+            },
+            cancellationToken: ct).ConfigureAwait(false);
 
         // Send only to an operator-configured address (never an untrusted anonymous request recipient).
+        // Treat post-commit email delivery as best-effort so transient SMTP failures do not return 500
+        // and induce duplicate retries; use a transactional outbox for guaranteed delivery.
         string? notifyRecipient = configuration["Notifications:NoteCreatedRecipient"];
         if (!string.IsNullOrWhiteSpace(notifyRecipient))
         {
-            string safeSubjectTitle = created.Title.Replace('\r', ' ').Replace('\n', ' ');
-            await emailService.SendAsync(
-                notifyRecipient,
-                $"Note created: {safeSubjectTitle}",
-                $"Note ID: {created.Id}\nTags: {string.Join(", ", created.Tags)}",
-                ct).ConfigureAwait(false);
+            try
+            {
+                await emailService.SendAsync(
+                    notifyRecipient.Trim(),
+                    $"Note created: {created.Title}",
+                    $"Note ID: {created.Id}\nTags: {string.Join(", ", created.Tags)}",
+                    ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                ILogger log = loggerFactory.CreateLogger("NoteEndpoints");
+                LogNotificationFailed(log, ex, created.Id, corrId ?? string.Empty);
+            }
         }
 
         NoteResponse dto = NoteResponse.FromEntity(created);
@@ -138,20 +171,42 @@ public static class NoteEndpoints
         CancellationToken ct)
     {
         string? corrId = GetCorrelationId(httpContext);
-        bool deleted = await db.InRetryableTransactionAutoCommitAsync(async (ctx, token) =>
-        {
-            NoteItem? existing = await ctx.Notes.FirstOrDefaultAsync(n => n.Id == id, token).ConfigureAwait(false);
-            if (existing is null)
-                return false;
+        bool deleted = await db.InRetryableTransactionAutoCommitAsync(
+            async (ctx, token) =>
+            {
+                if (ctx.ChangeTracker.HasChanges())
+                {
+                    ctx.ChangeTracker.Clear();
+                }
 
-            ctx.Notes.Remove(existing);
-            await ctx.SaveChangesAsync(token).ConfigureAwait(false);
-            return true;
-        }, ct).ConfigureAwait(false);
+                NoteItem? existing = await ctx.Notes.FirstOrDefaultAsync(n => n.Id == id, token).ConfigureAwait(false);
+                if (existing is null)
+                    return false;
+
+                ctx.Notes.Remove(existing);
+                await ctx.SaveChangesAsync(token).ConfigureAwait(false);
+                return true;
+            },
+            ct).ConfigureAwait(false);
 
         return deleted
             ? Results.Ok(ApiResponse.Ok(new { id }, correlationId: corrId))
             : Results.NotFound(ApiResponse.Fail("Note not found.", corrId));
+    }
+
+    private static bool ContainsUnsafeTitleChars(string value)
+    {
+        for (int i = 0; i < value.Length; i++)
+        {
+            char c = value[i];
+            if (char.IsControl(c) || c is '\u061C' or '\u200E' or '\u200F' or '\u2028' or '\u2029'
+                or (>= '\u202A' and <= '\u202E') or (>= '\u2066' and <= '\u2069'))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static bool TryNormalizeTags(List<string>? rawTags, out List<string> normalized, out string? error)
@@ -161,6 +216,12 @@ public static class NoteEndpoints
 
         if (rawTags is null || rawTags.Count == 0)
             return true;
+
+        if (rawTags.Count > MaxRawTags)
+        {
+            error = $"At most {MaxRawTags} tag entries may be submitted per request.";
+            return false;
+        }
 
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (string? raw in rawTags)
@@ -191,4 +252,7 @@ public static class NoteEndpoints
 
     private static string? GetCorrelationId(HttpContext context) =>
         context.Items[CorrelationScopeMiddleware.ItemKey] as string;
+
+    [LoggerMessage(EventId = 3301, Level = LogLevel.Warning, Message = "Post-commit note notification failed for noteId={NoteId} corrId={CorrId}.")]
+    private static partial void LogNotificationFailed(ILogger logger, Exception ex, Guid noteId, string corrId);
 }

@@ -22,7 +22,10 @@ public sealed record PagedResult<T>(
             ? 0
             : (int)(((long)TotalCount + PageSize - 1) / PageSize);
 
-    /// <summary>Gets a value indicating whether a previous page exists within the result set.</summary>
+    /// <summary>
+    /// Gets a value indicating whether a prior page exists when <see cref="TotalCount"/> is non-zero
+    /// (including when <see cref="PageNumber"/> exceeds <see cref="TotalPages"/> so clients can navigate back).
+    /// </summary>
     public bool HasPreviousPage => PageNumber > 1 && TotalPages > 0;
 
     /// <summary>Gets a value indicating whether another page exists after <see cref="PageNumber"/>.</summary>
@@ -39,6 +42,8 @@ public static class PaginationExtensions
     /// Executes a bounded count + page query against <paramref name="query"/>.
     /// <paramref name="pageNumber"/> values below <c>1</c> normalize to <c>1</c>;
     /// <paramref name="pageSize"/> is clamped to <c>[1, maxPageSize]</c>.
+    /// Note that <c>CountAsync</c> and <c>ToListAsync</c> execute as two separate queries unless wrapped
+    /// in a snapshot/repeatable-read transaction by the caller.
     /// </summary>
     /// <typeparam name="T">Query element type.</typeparam>
     /// <param name="query">Ordered source query.</param>

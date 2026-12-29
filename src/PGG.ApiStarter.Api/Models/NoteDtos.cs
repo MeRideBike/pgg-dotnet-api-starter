@@ -30,7 +30,12 @@ public sealed record NoteResponse(
 
 public sealed record HeartbeatSnapshot(string Service, int NotesCount, bool DbReady);
 
-[JsonSourceGenerationOptions(WriteIndented = true, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
+/// <summary>Compact JSON context used for database column persistence.</summary>
+[JsonSourceGenerationOptions(WriteIndented = false)]
 [JsonSerializable(typeof(List<string>))]
+internal sealed partial class PersistenceJsonContext : JsonSerializerContext;
+
+/// <summary>Indented JSON context used strictly for structured console logging.</summary>
+[JsonSourceGenerationOptions(WriteIndented = true, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
 [JsonSerializable(typeof(HeartbeatSnapshot))]
 internal sealed partial class StarterJsonContext : JsonSerializerContext;

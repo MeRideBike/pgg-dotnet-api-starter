@@ -78,6 +78,29 @@ public sealed class ApiIntegrationTests : IDisposable
         });
         Assert.Equal(HttpStatusCode.BadRequest, badTags.StatusCode);
 
+        using HttpResponseMessage badControlTitle = await client.PostAsJsonAsync("/api/notes", new
+        {
+            title = "Tab\tControl",
+            content = "Should reject before commit"
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, badControlTitle.StatusCode);
+
+        using HttpResponseMessage badRawTags = await client.PostAsJsonAsync("/api/notes", new
+        {
+            title = "Too many raw tags",
+            content = "Should reject",
+            tags = Enumerable.Repeat("", 65).ToArray()
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, badRawTags.StatusCode);
+
+        using HttpResponseMessage badLongTag = await client.PostAsJsonAsync("/api/notes", new
+        {
+            title = "Long tag",
+            content = "Should reject",
+            tags = new[] { new string('z', 33) }
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, badLongTag.StatusCode);
+
         using var createReq = new HttpRequestMessage(HttpMethod.Post, "/api/notes")
         {
             Content = JsonContent.Create(new
@@ -117,6 +140,15 @@ public sealed class ApiIntegrationTests : IDisposable
 
         using HttpResponseMessage missing = await client.GetAsync($"/api/notes/{id}");
         Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+
+        // Post-commit email failure must be logged and must NOT return 500 for a committed note.
+        spy.ThrowNext = new System.Net.Mail.SmtpException("relay down");
+        using HttpResponseMessage resilient = await client.PostAsJsonAsync("/api/notes", new
+        {
+            title = "Committed despite SMTP failure",
+            content = "Should return 201"
+        });
+        Assert.Equal(HttpStatusCode.Created, resilient.StatusCode);
     }
 
     [Fact]
@@ -154,6 +186,10 @@ public sealed class ApiIntegrationTests : IDisposable
             using HttpResponseMessage allowedResp = await http.SendAsync(allowedReq);
             Assert.Equal(HttpStatusCode.InternalServerError, allowedResp.StatusCode);
             Assert.Equal("https://allowed.example.com", allowedResp.Headers.GetValues("Access-Control-Allow-Origin").Single());
+            Assert.Equal("true", allowedResp.Headers.GetValues("Access-Control-Allow-Credentials").Single());
+            Assert.Equal("nosniff", allowedResp.Headers.GetValues("X-Content-Type-Options").Single());
+            Assert.Equal("DENY", allowedResp.Headers.GetValues("X-Frame-Options").Single());
+            Assert.Equal("no-referrer", allowedResp.Headers.GetValues("Referrer-Policy").Single());
             Assert.Equal("err-corr-1", allowedResp.Headers.GetValues(CorrelationScopeMiddleware.HeaderName).Single());
             string body = await allowedResp.Content.ReadAsStringAsync();
             Assert.DoesNotContain("sensitive-internal-detail", body);
@@ -164,6 +200,7 @@ public sealed class ApiIntegrationTests : IDisposable
             using HttpResponseMessage deniedResp = await http.SendAsync(deniedReq);
             Assert.Equal(HttpStatusCode.InternalServerError, deniedResp.StatusCode);
             Assert.False(deniedResp.Headers.Contains("Access-Control-Allow-Origin"));
+            Assert.Equal("nosniff", deniedResp.Headers.GetValues("X-Content-Type-Options").Single());
         }
         finally
         {
@@ -241,7 +278,7 @@ public sealed class ApiIntegrationTests : IDisposable
             {
                 config.AddInMemoryCollection(new Dictionary<string, string?>
                 {
-                    ["ConnectionStrings:Default"] = $"Data Source={dbPath}",
+                    ["ConnectionStrings:Default"] = $"Data Source={dbPath};Pooling=False",
                     ["Cors:Origins:0"] = "https://allowed.example.com",
                     ["OpenApi:Enabled"] = openApiEnabled ? "true" : "false",
                     ["Email:Mode"] = "Console",
@@ -261,9 +298,17 @@ public sealed class ApiIntegrationTests : IDisposable
     private sealed class RecordingEmailService : IEmailService
     {
         public List<(string To, string Subject, string Body)> Sent { get; } = [];
+        public Exception? ThrowNext { get; set; }
 
         public Task SendAsync(string recipient, string subject, string body, CancellationToken cancellationToken = default)
         {
+            if (ThrowNext is not null)
+            {
+                Exception ex = ThrowNext;
+                ThrowNext = null;
+                throw ex;
+            }
+
             lock (Sent)
             {
                 Sent.Add((recipient, subject, body));

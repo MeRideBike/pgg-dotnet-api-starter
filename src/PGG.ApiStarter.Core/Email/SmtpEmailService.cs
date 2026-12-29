@@ -6,7 +6,8 @@ using Microsoft.Extensions.Options;
 namespace PGG.ApiStarter.Core.Email;
 
 /// <summary>
-/// Internal seam abstracting SMTP wire transmission so <see cref="SmtpEmailService"/> can be tested deterministically.
+/// Extension seam abstracting SMTP wire transmission so <see cref="SmtpEmailService"/> can be tested
+/// deterministically or swapped for another provider (such as MailKit).
 /// </summary>
 public interface ISmtpTransport
 {
@@ -18,12 +19,19 @@ internal sealed class SystemNetSmtpTransport : ISmtpTransport
 {
     public async Task SendAsync(MailMessage message, EmailSettings settings, CancellationToken cancellationToken)
     {
+        if (!settings.EnableSsl && !settings.AllowInsecureSmtp)
+        {
+            throw new InvalidOperationException(
+                "SMTP TLS is disabled. Enable Email:EnableSsl or explicitly set Email:AllowInsecureSmtp=true.");
+        }
+
+        int timeoutMs = Math.Clamp(settings.TimeoutMs, 100, 120_000);
         using var client = new SmtpClient(settings.SmtpHost, settings.SmtpPort)
         {
             EnableSsl = settings.EnableSsl,
             DeliveryMethod = SmtpDeliveryMethod.Network,
             UseDefaultCredentials = false,
-            Timeout = Math.Clamp(settings.TimeoutMs, 100, 120_000)
+            Timeout = timeoutMs
         };
 
         if (!string.IsNullOrEmpty(settings.Username))
@@ -31,17 +39,29 @@ internal sealed class SystemNetSmtpTransport : ISmtpTransport
             client.Credentials = new NetworkCredential(settings.Username, settings.Password);
         }
 
-        await client.SendMailAsync(message, cancellationToken).ConfigureAwait(false);
+        // SmtpClient.Timeout is ignored by SendMailAsync, so enforce timeoutMs via a linked CTS.
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutCts.CancelAfter(timeoutMs);
+
+        try
+        {
+            await client.SendMailAsync(message, timeoutCts.Token).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or SmtpException && timeoutCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            throw new TimeoutException($"SMTP send timed out after {timeoutMs}ms.", ex);
+        }
     }
 }
 
 /// <summary>
 /// SMTP-backed <see cref="IEmailService"/> with strict header-injection guards,
-/// startup validation, cooperative cancellation, and redacted structured logging.
+/// startup validation, cooperative cancellation, enforced async timeouts, and redacted structured logging.
 /// </summary>
 /// <remarks>
-/// Uses <see cref="SmtpClient"/> to remain zero-external-dependency. For advanced MIME,
-/// OAuth2 SMTP auth, or high-throughput connection pooling, supply a MailKit-backed <see cref="ISmtpTransport"/>.
+/// Uses <see cref="SmtpClient"/> (STARTTLS, e.g. port 587 — not implicit TLS on port 465) to remain
+/// zero-external-dependency. For implicit TLS, advanced MIME, OAuth2 SMTP auth, or high-throughput
+/// connection pooling, supply a MailKit-backed <see cref="ISmtpTransport"/>.
 /// </remarks>
 public sealed partial class SmtpEmailService : IEmailService
 {

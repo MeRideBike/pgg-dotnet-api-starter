@@ -18,8 +18,9 @@ RUN dotnet publish src/PGG.ApiStarter.Api/PGG.ApiStarter.Api.csproj \
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
 WORKDIR /app
+RUN mkdir -p /app/data && chown "$APP_UID:$APP_UID" /app/data
 ENV ASPNETCORE_URLS=http://+:8080
-ENV ConnectionStrings__Default="Data Source=/tmp/starter.db"
+ENV ConnectionStrings__Default="Data Source=/app/data/starter.db"
 
 COPY --from=build /app/publish ./
 USER $APP_UID

@@ -4,11 +4,6 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
-      day: "monday"
-    open-pull-requests-limit: 5
-    labels:
-      - "dependencies"
-      - "ci"
     groups:
       github-actions:
         patterns:
@@ -18,11 +13,15 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
-      day: "monday"
-    open-pull-requests-limit: 5
-    labels:
-      - "dependencies"
+    ignore:
+      # Vendored locally at build time via scripts/fetch-deps.{sh,ps1} with pinned SHA-256.
+      - dependency-name: "PGG.Diagnostics.AspNetCore"
     groups:
-      test-dependencies:
+      nuget-dependencies:
         patterns:
           - "*"
+
+  - package-ecosystem: "docker"
+    directory: "/src/PGG.ApiStarter.Api"
+    schedule:
+      interval: "weekly"

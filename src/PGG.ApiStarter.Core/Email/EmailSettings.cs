@@ -1,5 +1,6 @@
 using System.Net.Mail;
 using Microsoft.Extensions.Options;
+using PGG.ApiStarter.Core.Web;
 
 namespace PGG.ApiStarter.Core.Email;
 
@@ -158,19 +159,6 @@ internal static class EmailValidation
             throw new ArgumentException("Email subject must not contain CR, LF, or control characters.", nameof(subject));
     }
 
-    public static string SanitizeForLog(string value, int maxLength)
-    {
-        if (string.IsNullOrEmpty(value))
-            return string.Empty;
-
-        int len = Math.Min(value.Length, maxLength);
-        char[] buffer = new char[len];
-        for (int i = 0; i < len; i++)
-        {
-            char c = value[i];
-            buffer[i] = char.IsControl(c) ? ' ' : c;
-        }
-
-        return value.Length > maxLength ? $"{new string(buffer)}…" : new string(buffer);
-    }
+    public static string SanitizeForLog(string value, int maxLength) =>
+        LogControlSanitizer.Sanitize(value, maxLength, appendEllipsis: true);
 }

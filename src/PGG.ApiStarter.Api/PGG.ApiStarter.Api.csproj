@@ -16,4 +16,8 @@
     <ProjectReference Include="..\PGG.ApiStarter.Core\PGG.ApiStarter.Core.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="PGG.ApiStarter.Tests" />
+  </ItemGroup>
+
 </Project>
